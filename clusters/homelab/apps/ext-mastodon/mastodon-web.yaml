@@ -35,7 +35,7 @@ spec:
         fsGroup: 991
       containers:
         - name: web
-          image: ghcr.io/mastodon/mastodon:v4.7.7
+          image: ghcr.io/mastodon/mastodon:v5.0.0
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
