@@ -28,7 +28,7 @@ spec:
         fsGroup: 991
       containers:
         - name: streaming
-          image: ghcr.io/mastodon/mastodon-streaming:v4.7.6
+          image: ghcr.io/mastodon/mastodon-streaming:v4.7.7
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
