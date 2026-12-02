@@ -293,7 +293,7 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
-          image: ghcr.io/tektoncd/dashboard/dashboard-9623576a202fe86c8b7d1bc489905f86:v0.74.0@sha256:8ee17097dd8d21ab083db6de6006252413444f60b35b4af50ff4e9f1115c911b
+          image: ghcr.io/tektoncd/dashboard/dashboard-9623576a202fe86c8b7d1bc489905f86:v0.75.0@sha256:eed7061331d298c00948d6134248482bbda42dbe8ba379372e1aafe9d21ae42e
           livenessProbe:
             httpGet:
               path: /health
