@@ -3,7 +3,7 @@ module flappy-race
 go 1.26.0
 
 require (
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/gorilla/websocket v1.5.3
 	github.com/hajimehoshi/ebiten/v2 v2.10.6
 	golang.org/x/image v0.48.0
