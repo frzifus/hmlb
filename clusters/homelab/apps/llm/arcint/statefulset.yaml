@@ -1,0 +1,238 @@
+---
+# Intel Arc LLM inference server (marfrit/arcint) for the A770 (16 GB VRAM)
+# on the reserved gpu1 node (talos.klimlive.de/profile=genai taint).
+# Model: unsloth Qwen4-35B-A3B, UD-Q3_S quant, served OpenAI-compatible on :8080.
+#
+# Prebuilt image: ghcr.io/marfrit/arcint (public, pullable without a PAT).
+# Tag is a pinned UTC build stamp; `edge` moves on every CI build.
+# Ref: https://github.com/marfrit/arcint, docs/docker.md
+#
+# Model storage: 50Gi PVC on openebs-cache; the GGUF is downloaded at first
+# startup by the model-download init container (idempotent on restarts).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: arcint
+  namespace: llm
+  labels:
+    app: arcint
+spec:
+  replicas: 1
+  serviceName: arcint
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app: arcint
+  # Persistent model storage on the openebs-cache class (mayastor pools on
+  # storage1/storage2 -- >240 GiB free on each). The model-download init
+  # container is idempotent: hf re-checks file hashes before re-downloading.
+  volumeClaimTemplates:
+  - metadata:
+      name: models
+    spec:
+      accessModes: [ReadWriteOnce]
+      storageClassName: openebs-cache
+      resources:
+        requests:
+          storage: 50Gi
+  template:
+    metadata:
+      labels:
+        app: arcint
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: "gpu.intel.com/device-id.0300-56a0.present"
+                operator: "In"
+                values:
+                - "true"
+      tolerations:
+      # Reserved GPU node taint (see infra/clusterconfig/homelab-gpu1.yaml).
+      - key: "talos.klimlive.de/profile"
+        operator: "Equal"
+        value: "genai"
+        effect: "NoSchedule"
+      # The GPU plugin taints nodes with the KMD it registered (i915 on
+      # gpu1: xe there lacks shared-system-USM, which the compute runtime
+      # in this image requires -- OpenCL platform empty on xe).
+      - key: "gpu.intel.com/i915"
+        operator: "Exists"
+        effect: "NoSchedule"
+      initContainers:
+      # Download the GGUF from Hugging Face into the (currently ephemeral)
+      # model volume. HF_HOME is pointed outside the volume so the download
+      # cache does not double-wipe the 2x model size.
+      - name: model-download
+        image: python:3.12-slim
+        command:
+        - /bin/sh
+        - -c
+        - |
+          set -e
+          # fast path: both shards already on the PVC -> skip pip + hf
+          # entirely (hash-verified download stays intact on the volume)
+          if ls /models/*/*.gguf >/dev/null 2>&1 || ls /models/*.gguf >/dev/null 2>&1; then
+            echo "--- model files present, skipping download:"
+            # ls exits 2 if ANY glob fails; set -e would kill the fast path
+            # before exit 0 -- tolerate partial matches
+            ls -lh /models/*.gguf /models/*/*.gguf 2>/dev/null || true
+            exit 0
+          fi
+          pip install --quiet --disable-pip-version-check huggingface_hub
+          hf download "$MODEL_REPO" --include "$MODEL_FILE" --exclude '*.md' --local-dir /models
+          echo "--- downloaded:"
+          ls -lh /models
+        env:
+        - name: MODEL_REPO
+          value: "unsloth/Qwen4-35B-A3B-GGUF"
+        - name: MODEL_FILE
+          # UD-Q3_K_XL of the 35B A3B MoE: 28.8 GiB two shards. The exact
+          # unsloth.ai recommendation for 16-GB-class GPUs (Qwen4 docs):
+          # attention/shared weights ~14 GiB in VRAM, expert FFNs offloaded
+          # to system RAM (A3B keeps decode fast), KV cache in VRAM.
+          # If the engine OOMs at load, drop to *UD-IQ3_XXS* or reduce --n-ctx.
+          value: "*UD-Q3_K_XL*.gguf"
+        - name: HF_HOME
+          # cache must live on the PVC: 13 GiB /tmp cannot hold the
+          # ~29 GiB UD-Q3_K_XL download (disk on the USB stick would ENOSPC),
+          # while /models has 50 GiB.
+          value: /models/.hf-cache
+        - name: HF_TOKEN
+          valueFrom:
+            secretKeyRef:
+              key: HF_TOKEN
+              name: huggingface-secret
+        resources:
+          requests:
+            cpu: "1"
+            memory: "512Mi"
+          limits:
+            cpu: "2"
+            memory: "4Gi"
+        volumeMounts:
+        - mountPath: /models
+          name: models
+        - mountPath: /tmp
+          name: tmp
+      containers:
+      - name: arcint
+        image: ghcr.io/marfrit/arcint:20261112T074011
+        imagePullPolicy: IfNotPresent
+        # Shell wrapper only for the glob; the image's entrypoint is
+        # /usr/bin/arcint. NOTE: no '#' comment lines inside the command.
+        # A comment after a line-continuation backslash makes the shell
+        # swallow every remaining flag into the comment (observed: arcint
+        # started with zero args -> 'nothing to serve').
+        command:
+        - /bin/sh
+        - -c
+        - |
+          # image 20261112T074011 runs llama.cpp from BEFORE the qwen4
+          # pre-tokenizer support (llama.cpp gained it 2026-12-03, PR 33626).
+          # v1.9.1 (2026-12-08, llama.cpp 74e7f44) has it; its release .deb
+          # binary is staged on the PVC at /models/.bin-v1.9.1/arcint (the
+          # fedora image ships libOpenCL.so.1 and all other deps it needs).
+          # Return to /usr/bin/arcint once ghcr publishes a v1.9.x tag.
+          exec /models/.bin-v1.9.1/arcint \
+          --engine llama \
+          --gguf /models/UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf \
+          --served-model-name qwen4-35b-a3b \
+          --device GPU.0 \
+          --host 0.0.0.0 \
+          --port 8080 \
+          --n-ctx 122880 \
+          --llama-kv q8_0:q4_0 \
+          --llama-mtp 5 \
+          --llama-mtp-min-p 0.2 \
+          --llama-cpu-moe 24 \
+          # --llama-expert-cache removed: the expert-cache bank only accepts
+          # K-type/f16 experts; UD-Q3_K_XL's iq3_s experts are low-bit types
+          # -> 'not cached' for every layer -> 'built no expert cache' exit.
+          # Lazy mmap reads from the PVC via --llama-cpu-moe serve them instead.
+          --chat-template-kwarg enable_thinking=true \
+          --temp 1.0 --top-p 0.95 --top-k 20 \
+          --queue-timeout 30
+        env:
+        # Kernel cache must survive restarts; today that is the pod's own
+        # volume (lost on reschedule but kept on container restart). A PVC
+        # makes this truly persistent (see comment below).
+        - name: GGML_OPENCL_KERNEL_CACHE_DIR
+          value: /models/opencl-kernel-cache
+        # --llama-kv-resident (KV streaming to host RAM) was tried for a
+        # 240k tier: v1.9.1 refuses it on the 16 GB A770 -- the card's
+        # 1.83 GB/s link cannot carry the streamed pages per verify round
+        # (gated: "served on the 24 GB card only"). Ceiling = 122880
+        # full-VRAM; revisit with a larger-card or a faster link.
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+            scheme: HTTP
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+            scheme: HTTP
+          periodSeconds: 15
+          timeoutSeconds: 5
+          failureThreshold: 5
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8080
+            scheme: HTTP
+          # Weights load (~16 GiB from disk) plus a cold OpenCL kernel
+          # recompile can take several minutes.
+          periodSeconds: 15
+          timeoutSeconds: 5
+          failureThreshold: 120
+        resources:
+          requests:
+            cpu: "2"
+            memory: "28Gi"
+            gpu.intel.com/i915: 1
+          limits:
+            cpu: "6"
+            memory: "28Gi"
+            gpu.intel.com/i915: 1
+        volumeMounts:
+        - mountPath: /models
+          name: models
+        - mountPath: /tmp
+          name: tmp
+      volumes:
+      # Only /tmp stays local -- the OpenCL kernel cache lands under /models
+      # via GGML_OPENCL_KERNEL_CACHE_DIR, which now rides the PVC with the
+      # model, so kernels survive pod rescheduling too.
+      - emptyDir:
+          sizeLimit: 4Gi
+        name: tmp
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: arcint
+  namespace: llm
+  labels:
+    app: arcint
+spec:
+  type: ClusterIP
+  selector:
+    app: arcint
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+    protocol: TCP
+

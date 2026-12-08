@@ -23,6 +23,15 @@ data:
           api_base: "https://ollama.com/v1"
           api_key: "os.environ/OLLAMA_API_KEY"
 
+      # --- local arcint (A770 on gpu1, Qwen4-35B-A3B OpenAI-compatible) ---
+      - model_name: "arcint/qwen4-35b-a3b"
+        litellm_params:
+          model: "openai/qwen4-35b-a3b"
+          api_base: "http://arcint.llm.svc.cluster.local:8080/v1"
+          # arcint serves without auth, but the openai client requires
+          # *a* key when none is set (OpenAIError: api_key must be set)
+          api_key: "none"
+
       # --- local vLLM (uncomment when deployed; prefix keeps ids stable) ---
       # - model_name: "vllm/glm-5.3-flash-356b-q2"
       #   litellm_params:

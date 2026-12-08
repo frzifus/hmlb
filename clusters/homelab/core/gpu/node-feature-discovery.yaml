@@ -49,3 +49,15 @@ spec:
       target:
         kind: Namespace
         name: node-feature-discovery
+    # nfd-worker ships zero tolerations by default, so it cannot run on
+    # tainted nodes -- which skips every node we actually need GPU labels on
+    # (gpu1 carries talos.klimlive.de/profile=genai:NoSchedule). nfd is a
+    # privileged DaemonSet anyway; tolerate everything.
+    - patch: |
+        - op: add
+          path: /spec/template/spec/tolerations
+          value:
+            - operator: Exists
+      target:
+        kind: DaemonSet
+        name: nfd-worker

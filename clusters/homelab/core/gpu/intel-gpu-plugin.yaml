@@ -29,3 +29,16 @@ spec:
   path: /deployments/gpu_plugin/overlays/nfd_labeled_nodes
   prune: true
   timeout: 10m
+  # the upstream overlay has no tolerations, which skips every tainted node.
+  # gpu1 carries talos.klimlive.de/profile=genai:NoSchedule and must get the
+  # intel-gpu-plugin DaemonSet, otherwise the xe KMD is never advertised as
+  # gpu.intel.com/xe and Arc inference cannot schedule there.
+  patches:
+    - patch: |
+        - op: add
+          path: /spec/template/spec/tolerations
+          value:
+            - operator: Exists
+      target:
+        kind: DaemonSet
+        name: intel-gpu-plugin
