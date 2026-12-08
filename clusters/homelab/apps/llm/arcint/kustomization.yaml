@@ -4,4 +4,5 @@ kind: Kustomization
 
 resources:
   - statefulset.yaml
+  - netpol-egress.yaml
   # - pvc.yaml          # enable together with the volumeClaimTemplates in statefulset.yaml

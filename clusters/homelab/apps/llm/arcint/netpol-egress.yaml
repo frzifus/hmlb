@@ -1,0 +1,18 @@
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: arcint-egress-locked
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels:
+      app: arcint
+  policyTypes:
+  - Egress
+  # deny all egress. The engine binds 0.0.0.0:8080 and reads local
+  # volumes only -- the serving path (openwebui -> litellm -> arcint)
+  # is inbound; the model volume is mayastor/PVC, kubelet-backed.
+  # The init fast path needs nothing either. Extend with DNS/HF egress
+  # only if the PVC is wiped (model re-download) or a future flag
+  # needs it.
