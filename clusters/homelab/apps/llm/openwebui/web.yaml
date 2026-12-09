@@ -50,7 +50,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-          image: ghcr.io/open-webui/open-webui:v0.13.5
+          image: ghcr.io/open-webui/open-webui:v0.14.0
           ports:
             - containerPort: 8080
           env:
