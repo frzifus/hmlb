@@ -1,4 +1,4 @@
-FROM quay.io/fedora/fedora-silverblue:45@sha256:c505f430e0b4b45c7576e2575f588558d0269c81fdc78d45b79b0e7ba141089a
+FROM quay.io/fedora/fedora-silverblue:45@sha256:1b457c42e1b14ca0ce825d65b4b8fe203305847902ae6ecb976ad2882fe70147
 
 # NOTE: Just to test RHEL9 version
 # FROM registry.redhat.io/rhel9/rhel-bootc:9.5
