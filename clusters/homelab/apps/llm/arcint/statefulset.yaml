@@ -67,7 +67,7 @@ spec:
       # model volume. HF_HOME is pointed outside the volume so the download
       # cache does not double-wipe the 2x model size.
       - name: model-download
-        image: python:3.12-slim
+        image: python:3.15-slim
         command:
         - /bin/sh
         - -c
