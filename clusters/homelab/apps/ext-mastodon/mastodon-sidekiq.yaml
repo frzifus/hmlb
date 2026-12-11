@@ -41,7 +41,7 @@ spec:
         fsGroup: 991
       containers:
         - name: sidekiq
-          image: ghcr.io/mastodon/mastodon:v5.0.0
+          image: ghcr.io/mastodon/mastodon:v5.0.1
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
