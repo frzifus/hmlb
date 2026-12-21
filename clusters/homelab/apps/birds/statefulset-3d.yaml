@@ -20,6 +20,7 @@ spec:
         app.kubernetes.io/name: flappy-race-3d
         app.kubernetes.io/instance: birds
     spec:
+      runtimeClassName: gvisor
       securityContext:
         seccompProfile:
           type: RuntimeDefault
