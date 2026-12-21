@@ -9,7 +9,7 @@ metadata:
     app.kubernetes.io/instance: birds
 spec:
   serviceName: flappy-race
-  replicas: 1
+  replicas: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: flappy-race
