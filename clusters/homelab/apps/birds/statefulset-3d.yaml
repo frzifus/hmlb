@@ -27,7 +27,7 @@ spec:
         fsGroup: 65532
       containers:
         - name: flappy-race-3d
-          image: ghcr.io/m4jus/himmelshuepfer-3d:2026.12.6
+          image: ghcr.io/m4jus/himmelshuepfer-3d:2026.12.7
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
