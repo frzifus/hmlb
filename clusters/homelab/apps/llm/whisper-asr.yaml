@@ -24,7 +24,9 @@ spec:
             - containerPort: 8000
           env:
             - name: STT_MODEL_NAME
-              value: "Systran/faster-distil-whisper-small.en"
+              # Must match AUDIO_STT_MODEL in openwebui/web.yaml — speech-service
+              # rejects transcription requests whose model differs (400).
+              value: "tiny"
             - name: STT_COMPUTE_TYPE
               value: "int8"
             - name: TTS_MODEL_NAME

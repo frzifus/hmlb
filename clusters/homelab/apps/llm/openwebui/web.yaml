@@ -60,16 +60,17 @@ spec:
               value: "-1"
             # One connection per semicolon-separated entry; index order must
             # match OPENAI_API_KEYS and OPENAI_API_CONFIGS. Same wiring as v1:
-            # 0-2 hermes agents (Responses API), 3 praxis inference gateway.
+            # 0-2 hermes agents (Responses API), 3 praxis inference gateway,
+            # 4 hermes-arcint agent (Responses API) -> arcint/qwen4-35b-a3b on gpu1.
             - name: OPENAI_API_BASE_URLS
-              value: "http://hermes-research:8642/v1;http://hermes-hass:8642/v1;http://hermes-homelab:8642/v1;http://inference:80/v1"
+              value: "http://hermes-research:8642/v1;http://hermes-hass:8642/v1;http://hermes-homelab:8642/v1;http://inference:80/v1;http://hermes-arcint:8642/v1"
             - name: OPENAI_API_KEYS
               valueFrom:
                 secretKeyRef:
                   name: openwebui-secrets
                   key: OPENAI_API_KEYS
             - name: OPENAI_API_CONFIGS
-              value: '{"0": {"api_type": "responses"}, "1": {"api_type": "responses"}, "2": {"api_type": "responses"}, "3": {}}'
+              value: '{"0": {"api_type": "responses"}, "1": {"api_type": "responses"}, "2": {"api_type": "responses"}, "3": {}, "4": {"api_type": "responses"}}'
             # Pinned JWT signing key, shared with v1 so issued tokens stay
             # valid across both instances during the parallel run.
             - name: WEBUI_SECRET_KEY
@@ -98,15 +99,17 @@ spec:
             - name: AUDIO_TTS_ENGINE
               value: "openai"
             - name: AUDIO_TTS_MODEL
-              value: "chatterbox-nano"
+              value: "mesmer-heart"
             - name: AUDIO_TTS_VOICE
-              value: "default"
+              value: "heart"
             - name: AUDIO_TTS_SPLIT_ON
               value: "punctuation"
+            # mesmer-tts runs without auth (server disables it when API_KEY is
+            # unset); the key is still sent as a bearer token and ignored.
             - name: AUDIO_TTS_API_KEY
               value: "fake"
             - name: AUDIO_TTS_OPENAI_API_BASE_URL
-              value: "http://chatterbox-nano:8000/v1"
+              value: "http://mesmer-tts:8000/v1"
             - name: AUDIO_STT_ENGINE
               value: "openai"
             - name: AUDIO_STT_OPENAI_API_BASE_URL
@@ -114,7 +117,14 @@ spec:
             - name: AUDIO_STT_API_KEY
               value: "fake"
             - name: AUDIO_STT_MODEL
-              value: "whisper-1"
+              value: "tiny"
+            # speech-service accepts per-request model only when it matches the
+            # loaded model (else 400 model_not_found) — must mirror
+            # STT_MODEL_NAME in ../../whisper-asr.yaml.
+            # Always send language=en (skips ~700 ms auto-detection; benchmark:
+            # tiny+en 731 ms vs small.en 2633 ms on the same clip).
+            - name: WHISPER_LANGUAGE
+              value: "en"
             # Env-driven config so both replicas (and v1 during the parallel
             # run) cannot drift: admin config stays out of the database.
             - name: ENABLE_PERSISTENT_CONFIG
