@@ -58,26 +58,37 @@ spec:
         image: ghcr.io/ggml-org/llama.cpp@sha256:c1320455dbab567b3d9178dd972e144190e123d1389ac2d818e83bd85d5ebe72
         resources:
           requests:
-            cpu: '4'
+            cpu: 8000m
             memory: 28Gi
             gpu.intel.com/i915: 1
           limits:
-            cpu: '7'
-            memory: 34Gi
+            cpu: 8000m
+            memory: 28Gi
             gpu.intel.com/i915: 1
+        args:
         args:
         - -m
         - /models/UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf
         - -ngl
-        - '30'
+        - '99'
+        - --n-cpu-moe
+        - '20' # 18 worked well
+        - -ot
+        - per_layer_token_embd=CPU
+        - --load-mode
+        - none
         - -c
-        - '122880'
+        - '204800'
+        - -fa
+        - auto
         - -ctk
         - q8_0
         - -ctv
         - q8_0
-        - -ot
-        - per_layer_token_embd=CPU
+        - --cache-ram
+        - '4096' # 0 worked
+        - --lazy-mode
+        - 'off'
         - --jinja
         - --temp
         - '1.0'
@@ -91,6 +102,10 @@ spec:
         - '8'
         - --threads-batch
         - '8'
+        - -np
+        - '1'
+        - --fit
+        - 'off'
         ports:
         - containerPort: 8080
           name: http
