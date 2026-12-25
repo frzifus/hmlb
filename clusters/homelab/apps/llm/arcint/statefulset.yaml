@@ -55,24 +55,25 @@ spec:
         effect: NoSchedule
       containers:
       - name: llamacpp
-        image: ghcr.io/ggml-org/llama.cpp@sha256:c1320455dbab567b3d9178dd972e144190e123d1389ac2d818e83bd85d5ebe72
+        # image: ghcr.io/ggml-org/llama.cpp@sha256:c1320455dbab567b3d9178dd972e144190e123d1389ac2d818e83bd85d5ebe72 # 17tok/s decode. --n-cpu-moe=20, while --moe-cache-fit does not exist.
+        image: ghcr.io/ggml-org/llama.cpp@sha256:74eb1ac6c5f76e8b4cc472043a880ab789da1af3b7dcf75c7458523ad8629003 # server-vulkan b13681 (amd64), 2026-12-24... 10tok/s decode
         resources:
           requests:
             cpu: 8000m
-            memory: 28Gi
+            memory: 29Gi
             gpu.intel.com/i915: 1
           limits:
             cpu: 8000m
-            memory: 28Gi
+            memory: 29Gi
             gpu.intel.com/i915: 1
-        args:
         args:
         - -m
         - /models/UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf
         - -ngl
         - '99'
         - --n-cpu-moe
-        - '20' # 18 worked well
+        - '30' # 14, 18, 20, 30 worked well
+        - --moe-cache-fit
         - -ot
         - per_layer_token_embd=CPU
         - --load-mode
@@ -106,6 +107,10 @@ spec:
         - '1'
         - --fit
         - 'off'
+#        - --spec-type
+#        - draft-mtp
+#        - --spec-draft-n-max
+#        - "1"
         ports:
         - containerPort: 8080
           name: http
@@ -136,6 +141,11 @@ spec:
           value: 0.0.0.0
         - name: LLAMA_ARG_PORT
           value: '8080'
+        # workaround for GH issue #35715 (PR #33745 fused MoE kernels: ~14x slower
+        # MOE_GATE_UP on Intel via register spilling); user-confirmed image-only
+        # decode drop 17->10 t/s between b12359 and b13681
+        - name: GGML_VK_DISABLE_FUSION
+          value: '1'
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
