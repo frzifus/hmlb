@@ -3,6 +3,8 @@
 # Based on https://github.com/jibay442/forever_docker (TrinityCore `forever` branch in Docker).
 # Separate namespace from azerothcore: different client build, different core, different databases.
 #
+# For the step-by-step bring-up guide, see DEPLOY.md in this folder.
+#
 # # Components
 #
 # - imagebuild-job.yaml      builds ghcr.io/frzifus/forever (game servers) and forever-web (website)
