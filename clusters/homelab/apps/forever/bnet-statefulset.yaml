@@ -1,0 +1,86 @@
+# The Battle.net login server (TLS on 1119, login REST API on 8081).
+# LOGIN_HOSTNAME (trinity.actual.battle.net) must resolve inside the pod: done via hostAliases,
+# pointing at the cluster-internal service so bnetserver can resolve it itself and reach the world
+# server REST endpoints. Clients resolve the same name to PUBLIC_ADDRESS at home (launcher).
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: bnetserver
+spec:
+  serviceName: bnetserver
+  replicas: 1
+  selector:
+    matchLabels:
+      app: forever-bnetserver
+  template:
+    metadata:
+      labels:
+        app: forever-bnetserver
+    spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      hostAliases:
+        # REPLACE: kubectl -n forever get svc bnet -o jsonpath='{.spec.clusterIP}'
+        # bnetserver resolves trinity.actual.battle.net itself at startup (and the launcher / client
+        # use it as LoginREST host). Resolve it to the bnet service inside the cluster.
+        - ip: "10.110.151.37"
+          hostnames:
+            - trinity.actual.battle.net
+      containers:
+        - name: bnetserver
+          image: ghcr.io/frzifus/forever:latest
+          command: ["/usr/local/bin/entrypoint.sh"]
+          args: ["bnetserver"]
+          env:
+            - name: TZ
+              value: "UTC"
+            - name: DB_HOST
+              value: mysql
+            - name: DB_PORT
+              value: "3306"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_PASSWORD }
+            - name: PUBLIC_ADDRESS
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: PUBLIC_ADDRESS }
+            - name: REALM_NAME
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: REALM_NAME }
+            - name: LOGIN_HOSTNAME
+              value: trinity.actual.battle.net
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 1119
+              name: bnet-login
+            - containerPort: 8081
+              name: bnet-rest
+          volumeMounts:
+            - name: certs
+              mountPath: /opt/trinitycore/certs
+              readOnly: true
+            - name: overrides
+              mountPath: /opt/trinitycore/overrides
+              readOnly: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: certs
+          persistentVolumeClaim:
+            claimName: certs
+            readOnly: true
+        - name: overrides
+          emptyDir: {}

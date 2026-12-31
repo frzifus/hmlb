@@ -1,0 +1,49 @@
+# TCP exposure for the game servers. Raw TCP (game + Battle.net login): these ride MetalLB
+# LoadBalancer IPs, NOT the Envoy HTTP Gateway — HTTPRoutes can't carry game protocols.
+#
+# METALLB IP SHARING GOTCHA: the azerothcore namespace already binds 8085 and shares 192.168.5.111
+# (auth 3724 / world 8085, key 'key-to-share-192.168.5.111'). A port number may only appear ONCE per
+# shared IP, so forever maps the game onto external port 8086 -> pod 8085. The clients then need
+# PUBLIC_ADDRESS to carry that port. TrinityCore realm addresses support ip:port in the realmlist,
+# but the Forever client's host-pinning may not: if login fails with 8086, switch to option (a):
+# dedicate a second MetalLB IP from your pool to this namespace and use the plain port numbers.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bnet
+  annotations:
+    metallb.universe.tf/allow-shared-ip: "key-to-share-192.168.5.111"
+spec:
+  type: LoadBalancer
+  loadBalancerIP: 192.168.5.111
+  loadBalancerClass: metallb
+  selector:
+    app: forever-bnetserver
+  ports:
+    - port: 1119
+      targetPort: 1119
+      protocol: TCP
+      name: bnet-login
+    - port: 8081
+      targetPort: 8081
+      protocol: TCP
+      name: bnet-rest
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: world
+  annotations:
+    metallb.universe.tf/allow-shared-ip: "key-to-share-192.168.5.111"
+spec:
+  type: LoadBalancer
+  loadBalancerIP: 192.168.5.111
+  loadBalancerClass: metallb
+  selector:
+    app: forever-worldserver
+  ports:
+    - port: 8086  # 8085 is taken by azerothcore-world on the shared IP
+      targetPort: 8085
+      protocol: TCP
+      name: world

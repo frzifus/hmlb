@@ -1,0 +1,126 @@
+# The account sign-up website. HTTP through the shared Envoy Gateway (services gateway, HTTPS
+# *.klimlive.de). The website needs SOAP access to the worldserver (cluster-internal) and the CA cert
+# from the certs PVC. The launcher downloads (LAUNCHER_REPO / direct URLs) are configured in
+# forever-secrets; the CA public certificate is served by the website for the players.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: worldserver-internal
+spec:
+  clusterIP: None
+  selector:
+    app: forever-worldserver
+  ports:
+    - port: 7878
+      targetPort: 7878
+      name: soap
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: website
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: forever-website
+  template:
+    metadata:
+      labels:
+        app: forever-website
+    spec:
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        runAsNonRoot: true
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: ghcr.io/frzifus/forever-web:latest  # REPLACE: built by the same imagebuild job (see imagebuild-job.yaml, second build stage)
+          env:
+            - name: TZ
+              value: "UTC"
+            - name: DB_HOST
+              value: mysql
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_PASSWORD }
+            - name: SOAP_URL
+              value: http://worldserver-internal:7878/
+            - name: SOAP_USER
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: SOAP_USER }
+            - name: SOAP_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: SOAP_PASSWORD }
+            - name: SERVER_NAME
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: REALM_NAME }
+            - name: GAME_VERSION
+              value: 1.60.1.70450
+            - name: PUBLIC_ADDRESS
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: PUBLIC_ADDRESS }
+            - name: CA_CERT
+              value: /certs/ca/forever_root_ca.crt
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: false
+          ports:
+            - containerPort: 8000
+              name: http
+          volumeMounts:
+            - name: certs
+              mountPath: /certs
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: certs
+          persistentVolumeClaim:
+            claimName: certs
+            readOnly: true
+          # subPath mount of just the CA cert would be nicer; the whole certs dir is read-only mounted
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: website
+spec:
+  selector:
+    app: forever-website
+  ports:
+    - port: 80
+      targetPort: 8000
+      protocol: TCP
+      name: http
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: forever-website
+spec:
+  parentRefs:
+    - name: services
+      namespace: infra
+      sectionName: main
+  hostnames: ["forever.klimlive.de"]
+  rules:
+    - backendRefs:
+        - group: ""
+          kind: Service
+          name: website
+          port: 80

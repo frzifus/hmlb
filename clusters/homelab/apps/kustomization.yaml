@@ -24,6 +24,7 @@ resources:
   - atuin
   - auth
   - azerothcore
+  - forever
   - birds
   - bookmarks
   - cicd-builds

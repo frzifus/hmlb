@@ -1,0 +1,124 @@
+# MySQL 8.0 for the four game databases (auth / characters / world / hotfixes).
+# The DB seeding script from forever_docker/docker/mysql-init/01-trinity.sh runs through the mysql
+# image's /docker-entrypoint-initdb.d mechanism (first start of an empty datadir only) — the same
+# way the original docker-compose.yml does it.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-init
+data:
+  01-trinity.sh: |
+    #!/bin/bash
+    # Runs once, on the first start of an empty MySQL volume.
+    # Creates the 4 empty databases (worldserver's auto-setup then fills them without asking)
+    # and the TrinityCore user.
+    set -e
+    mysql --protocol=socket -uroot -p"$MYSQL_ROOT_PASSWORD" <<SQL
+    CREATE DATABASE IF NOT EXISTS auth        DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    CREATE DATABASE IF NOT EXISTS characters  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    CREATE DATABASE IF NOT EXISTS world       DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    CREATE DATABASE IF NOT EXISTS hotfixes    DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    CREATE USER IF NOT EXISTS '${DB_USER}'@'%' IDENTIFIED BY '${DB_PASSWORD}';
+    GRANT ALL PRIVILEGES ON auth.*       TO '${DB_USER}'@'%';
+    GRANT ALL PRIVILEGES ON characters.* TO '${DB_USER}'@'%';
+    GRANT ALL PRIVILEGES ON world.*      TO '${DB_USER}'@'%';
+    GRANT ALL PRIVILEGES ON hotfixes.*   TO '${DB_USER}'@'%';
+    FLUSH PRIVILEGES;
+    SQL
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+spec:
+  serviceName: mysql-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: forever-mysql
+  template:
+    metadata:
+      labels:
+        app: forever-mysql
+    spec:
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: MYSQL_ROOT_PASSWORD }
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_PASSWORD }
+          ports:
+            - containerPort: 3306
+              name: mysql
+          args:
+            - --max-allowed-packet=1G
+            - --skip-log-bin
+            - --character-set-server=utf8mb4
+            - --collation-server=utf8mb4_unicode_ci
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 60
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+            - name: db-init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 3Gi
+      volumes:
+        - name: db-init
+          configMap:
+            name: db-init
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: openebs-crucial
+        resources:
+          requests:
+            storage: 20Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+spec:
+  clusterIP: None
+  selector:
+    app: forever-mysql
+  ports:
+    - port: 3306
+      targetPort: 3306
+      name: mysql

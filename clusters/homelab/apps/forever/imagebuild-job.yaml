@@ -1,0 +1,266 @@
+# Builds the images from the forever_docker repository (https://github.com/jibay442/forever_docker):
+#   ghcr.io/frzifus/forever      - TrinityCore worldserver + bnetserver (their multi-stage Dockerfile)
+#   ghcr.io/frzifus/forever-web  - the account sign-up website (web/Dockerfile)
+# and runs scripts/gen-certs.sh inside the build pod: the resulting certs/ land on the certs PVC
+# (players only ever get certs/ca/forever_root_ca.crt — the website serves it; the CA private key
+#  stays on the PVC, never leaves the cluster).
+# One-shot jobs: delete and re-apply to rebuild. The TrinityCore compile needs ~8 GB RAM and ~20 GB
+# disk (BUILD_JOBS=3 ~ 6-7 GB). Takes roughly 30-60 min for the game image, <2 min for the website.
+#
+# Before applying:
+#   1. Put REAL ghcr auth into the ghcr-credentials secret below and sops-encrypt (like the other
+#      secrets in this repo; then move it to a secrets.yaml referenced by kustomization.yaml).
+#   2. Set FOREVER_REF to a pinned commit / tag / branch of jibay442/forever_docker.
+#   3. kubectl -n forever delete job imagebuild webimagebuild --ignore-not-found
+#      && kubectl apply -f imagebuild-job.yaml
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: forever-src
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 25Gi
+  storageClassName: openebs-cache
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: certs
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  storageClassName: openebs-crucial
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ghcr-credentials
+type: kubernetes.io/dockerconfigjson
+stringData:
+  .dockerconfigjson: '{"auths":{"ghcr.io":{"auth":"REPLACE_WITH_BASE64_user_token"}}}'
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: imagebuild
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # clone the repo once; on re-runs refresh it to the pinned revision
+        - name: clone
+          image: docker.io/library/alpine:3.25
+          env:
+            - name: FOREVER_REF
+              value: main  # REPLACE: pin a commit sha / tag
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              apk add --no-cache git >/dev/null
+              cd /src
+              if [ -d forever_docker/.git ]; then
+                git -C forever_docker fetch origin
+                git -C forever_docker checkout "${FOREVER_REF}"
+                git -C forever_docker pull origin "${FOREVER_REF}"
+              else
+                git clone --branch "${FOREVER_REF}" https://github.com/jibay442/forever_docker.git forever_docker
+              fi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: src
+              mountPath: /src
+      containers:
+        - name: buildah
+          image: quay.io/buildah/stable:v1.46
+          workingDir: /src/forever_docker
+          env:
+            - name: STORAGE_DRIVER
+              value: vfs
+            - name: IMAGE
+              value: ghcr.io/frzifus/forever:latest
+            - name: BUILD_JOBS
+              value: "3"
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              export DOCKER_CONFIG="$(pwd)/registry"
+              mkdir -p registry
+              cp /dockerconfig/.dockerconfigjson registry/config.json
+              IMAGE_BASE="${IMAGE%%:*}"
+              IMAGE_DATE="${IMAGE_BASE}:$(date +%Y-%m-%d)"
+              buildah --storage-driver="$STORAGE_DRIVER" bud \
+                --format=oci --tls-verify=true --isolation=chroot \
+                --build-arg BUILD_JOBS="$BUILD_JOBS" \
+                -f Dockerfile \
+                -t "$IMAGE" \
+                -t "$IMAGE_DATE" \
+                .
+              push() {
+                for attempt in 1 2 3; do
+                  if buildah --storage-driver="$STORAGE_DRIVER" push --tls-verify=true "docker://$1"; then return 0; fi
+                  echo "push attempt $attempt failed, waiting 60s"; sleep 60
+                done
+                return 1
+              }
+              push "$IMAGE" && push "$IMAGE_DATE"
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: true
+            capabilities:
+              add: ["SETUID", "SETGID"]
+            seccompProfile:
+              type: Unconfined
+          volumeMounts:
+            - name: src
+              mountPath: /src
+            - name: buildah-store
+              mountPath: /.local/share/containers
+            - name: dockerconfig
+              mountPath: /dockerconfig
+              readOnly: true
+          resources:
+            requests:
+              cpu: "2"
+              memory: 10Gi
+            limits:
+              cpu: "4"
+              memory: 14Gi
+        # generates certs/ into the cloned repo, then copies them to the certs PVC (worldserver +
+        # bnetserver mount it) — gen-certs.sh needs openssl only
+        - name: gencerts
+          image: docker.io/library/alpine:3.25
+          workingDir: /src/forever_docker
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              apk add --no-cache openssl >/dev/null
+              sh scripts/gen-certs.sh 825
+              cp -r /src/forever_docker/certs/. /certs/
+              echo "certs on PVC:"; ls -la /certs /certs/ca
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: src
+              mountPath: /src
+            - name: certs
+              mountPath: /certs
+      volumes:
+        - name: src
+          persistentVolumeClaim:
+            claimName: forever-src
+        - name: buildah-store
+          emptyDir: {}
+        - name: certs
+          persistentVolumeClaim:
+            claimName: certs
+        - name: dockerconfig
+          secret:
+            secretName: ghcr-credentials
+---
+# The website image (web/Dockerfile) is tiny compared to the game servers.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: webimagebuild
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: clone-wait
+          image: docker.io/library/alpine:3.25
+          command:
+            - /bin/sh
+            - -c
+            - |
+              # the src PVC is populated by the imagebuild job's clone init container
+              until [ -f /src/forever_docker/web/Dockerfile ]; do echo waiting for the forever_docker clone...; sleep 10; done
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: src
+              mountPath: /src
+      containers:
+        - name: buildah
+          image: quay.io/buildah/stable:v1.46
+          workingDir: /src/forever_docker/web
+          env:
+            - name: STORAGE_DRIVER
+              value: vfs
+            - name: IMAGE
+              value: ghcr.io/frzifus/forever-web:latest
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              export DOCKER_CONFIG="$(pwd)/registry"
+              mkdir -p registry
+              cp /dockerconfig/.dockerconfigjson registry/config.json
+              buildah --storage-driver="$STORAGE_DRIVER" bud \
+                --format=oci --tls-verify=true --isolation=chroot \
+                -f Dockerfile -t "$IMAGE" .
+              buildah --storage-driver="$STORAGE_DRIVER" push --tls-verify=true "docker://$IMAGE"
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: true
+            capabilities:
+              add: ["SETUID", "SETGID"]
+            seccompProfile:
+              type: Unconfined
+          volumeMounts:
+            - name: src
+              mountPath: /src
+            - name: buildah-store
+              mountPath: /.local/share/containers
+            - name: dockerconfig
+              mountPath: /dockerconfig
+              readOnly: true
+      volumes:
+        - name: src
+          persistentVolumeClaim:
+            claimName: forever-src
+        - name: buildah-store
+          emptyDir: {}
+        - name: dockerconfig
+          secret:
+            secretName: ghcr-credentials

@@ -1,0 +1,67 @@
+# One-shot game data extraction from the WoW Forever client. Needs the client files:
+# put the "World of Warcraft" folder (the one holding .build.info and Data/, the Forever beta
+# 1.60.1.70450 install) into the client PVC (see README: "Game files"), then run:
+#   kubectl -n forever delete job extractor --ignore-not-found && kubectl apply -f extractor-job.yaml
+# The output lands on the data-worldserver-0 volume of the worldserver StatefulSet's data
+# volumeClaimTemplate (extractor and worldserver must point at the same RWO volume: run the extractor
+# on the SAME node as worldserver, or temporarily scale worldserver to 0). Re-run whenever you change
+# the client build or want mmaps (EXTRACT_MMAPS=1, long).
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: client
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: openebs-cache
+  resources:
+    requests:
+      storage: 60Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: extractor
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: extractor
+          image: ghcr.io/frzifus/forever:latest
+          command: ["/usr/local/bin/extract.sh"]
+          env:
+            - name: EXTRACT_MMAPS
+              value: "0"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: client
+              mountPath: /wow
+            - name: data
+              mountPath: /opt/trinitycore/data
+          resources:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              cpu: "8"
+              memory: 12Gi
+      volumes:
+        - name: client
+          persistentVolumeClaim:
+            claimName: client
+        # the SAME volume the worldserver StatefulSet mounts (its volumeClaimTemplate names it
+        # data-worldserver-0). RWO: run on the same node as the worldserver pod, or stop it first.
+        - name: data
+          persistentVolumeClaim:
+            claimName: data-worldserver-0
