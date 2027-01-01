@@ -8,13 +8,18 @@ namespace: forever
 # flux must not reconcile this yet). Apply manually: kubectl apply -k .
 resources:
   - namespace.yaml
-  - secrets.yaml
+  # commented out: already applied (and jobs must NOT re-run on apply).
+  # uncomment the secrets line only if forever-secrets.yaml needs changing.
+  #  - secrets.yaml
   - overrides-configmap.yaml
   - database.yaml
-  - db-import-job.yaml   # one-shot DB population; delete from this list after first success
-  - certs-job.yaml
+  # - db-import-job.yaml   # one-shot DB population — done, would re-import on re-apply
+  # - certs-job.yaml       # one-shot CA/leaf gen — certs PVC already populated
   - world-statefulset.yaml
   - bnet-statefulset.yaml
-  - client-data-job.yaml
+  # - client-data-job.yaml # one-shot dbc/maps/vmaps extraction — data PVC full; also RWO-conflicts with the running worldserver
   - services.yaml
   - routes.yaml
+  # account sign-up website (Go port of the forever_docker web service):
+  - web-deployment.yaml # Deployment + ClusterIP service (internal)
+  - httproute.yaml      # forever.klimlive.de -> forever-web:80 (gateway "main")

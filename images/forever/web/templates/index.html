@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="{{ .Lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ t $.Lang "html_title" .ServerName }}</title>
+  <meta name="description" content="{{ t $.Lang "meta_description" .ServerName }}">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css?v={{ .AssetVersion }}">
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true">
+    <div class="bg scene-1"></div>
+    <div class="bg scene-2"></div>
+    <div class="bg scene-3"></div>
+    <div class="shade"></div>
+  </div>
+
+  <header class="topbar">
+    <a href="/" class="top-logo"><strong>FOREVER</strong><small>WoW 1.60 private server</small></a>
+    <nav>
+      <a href="#account">{{ t $.Lang "nav_account" }}</a>
+      <a href="#play">{{ t $.Lang "nav_play" }}</a>
+      <a href="#news">{{ t $.Lang "nav_news" }}</a>
+    </nav>
+    <div class="langs" aria-label="Language">
+      {{- range .Languages }}<a href="?lang={{ index . 0 }}"{{ if eq (index . 0) $.Lang }} class="on" aria-current="true"{{ end }} hreflang="{{ index . 0 }}">{{ index . 1 }}</a>{{ end -}}
+    </div>
+    <a class="status" id="status" href="/players"
+       data-online="{{ if .Status }}{{ if .Status.Online }}yes{{ else }}no{{ end }}{{ else }}unknown{{ end }}"
+       title="{{ t $.Lang "activity_title" }}">
+      <span class="dot"></span>
+      <span id="status-text">
+        {{- if not .Status }}{{ t $.Lang "status_unknown" }}
+        {{- else if .Status.Online }}{{ t $.Lang "status_online" }}{{ if .Status.Players }} · {{ if eq (deref .Status.Players) 1 }}{{ t $.Lang "players_one" (itoa (deref .Status.Players)) }}{{ else }}{{ t $.Lang "players_many" (itoa (deref .Status.Players)) }}{{ end }}{{ end }}
+        {{- else }}{{ t $.Lang "status_offline" }}{{ end -}}
+      </span>
+    </a>
+  </header>
+
+  <main>
+    <section class="hero" id="account">
+      <div class="pitch">
+        <span class="label">{{ t $.Lang "pitch_label" }}</span>
+        <h1>{{ t $.Lang "pitch_title" .ServerName }}</h1>
+        <p>{{ t $.Lang "pitch_text" .GameVersion }}</p>
+        <div class="cta">
+          <a class="btn primary big" id="download-main" href="#play" hidden>{{ t $.Lang "download_launcher" }}</a>
+          <a class="btn outline" href="#play">{{ t $.Lang "how_to_play" }}</a>
+        </div>
+      </div>
+
+      <div class="card signup" aria-labelledby="signup-title">
+        {{- if .Created }}
+          <div class="success">
+            <h2 id="signup-title">{{ t $.Lang "created_title" }}</h2>
+            <p>{{ t $.Lang "created_text" .Created }}</p>
+            <a class="btn primary" href="#play">{{ t $.Lang "download_launcher" }}</a>
+            <a class="link" href="/">{{ t $.Lang "another_account" }}</a>
+          </div>
+        {{- else }}
+          <h2 id="signup-title">{{ t $.Lang "signup_title" }}</h2>
+          <p class="muted">{{ t $.Lang "signup_hint" }}</p>
+          {{- if .Error }}<p class="alert" role="alert">{{ t $.Lang .Error }}</p>{{ end }}
+          <form method="post" action="/register" autocomplete="on">
+            <label>{{ t $.Lang "email" }}
+              <input type="email" name="email" required maxlength="320" autocomplete="email"
+                     value="{{ .FormEmail }}" placeholder="{{ t $.Lang "email_placeholder" }}">
+            </label>
+            <label>{{ t $.Lang "password" }}
+              <input type="password" name="password" required minlength="8" maxlength="64"
+                     pattern="[\x21-\x7E]{8,64}" autocomplete="new-password"
+                     title="{{ t $.Lang "password_rule" }}">
+            </label>
+            <label>{{ t $.Lang "confirm" }}
+              <input type="password" name="confirm" required minlength="8" maxlength="64" autocomplete="new-password">
+            </label>
+            <label class="hp" aria-hidden="true">Site web <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+            <button class="btn primary big" type="submit">{{ t $.Lang "signup_button" }}</button>
+            <p class="hint">{{ t $.Lang "signup_note" }}</p>
+          </form>
+        {{- end }}
+      </div>
+    </section>
+
+    <section class="block" id="play" aria-labelledby="play-title">
+      <span class="label">{{ t $.Lang "steps_label" }}</span>
+      <h2 id="play-title">{{ t $.Lang "how_to_play" }}</h2>
+      <ol class="steps">
+        <li class="card">
+          <span class="num">1</span>
+          <h3>{{ t $.Lang "step1_title" }}</h3>
+          <p>{{ t $.Lang "step1_text" .GameVersion }}</p>
+        </li>
+        <li class="card">
+          <span class="num">2</span>
+          <h3>{{ t $.Lang "step2_title" }}</h3>
+          <p>{{ t $.Lang "step2_text" }}</p>
+          <div class="downloads" id="downloads">
+            {{- range .Downloads }}
+              {{- if .Available }}<a class="btn small os" data-os="{{ .ID }}" href="/download/{{ .ID }}"><img src="/static/img/os-{{ .ID }}.svg" alt="" width="16" height="16">{{ .Name }}</a>
+              {{- else }}<span class="btn small os disabled" data-os="{{ .ID }}" title="{{ t $.Lang "soon" }}"><img src="/static/img/os-{{ .ID }}.svg" alt="" width="16" height="16">{{ .Name }} · {{ t $.Lang "soon" }}</span>{{ end }}
+            {{- end }}
+          </div>
+        </li>
+        <li class="card">
+          <span class="num">3</span>
+          <h3>{{ t $.Lang "step3_title" }}</h3>
+          <p>{{ t $.Lang "step3_text" }}</p>
+        </li>
+      </ol>
+      <div class="mac-note card" id="mac-note">
+        <p>{{ t $.Lang "mac_note" }}</p>
+        <div class="cmd">
+          <code id="mac-cmd">xattr -cr "/Applications/Forever Launcher.app"</code>
+          <button class="btn small" type="button" id="copy-mac">{{ t $.Lang "copy" }}</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="news" aria-labelledby="news-title">
+      <span class="label">{{ t $.Lang "news_label" }}</span>
+      <h2 id="news-title">{{ t $.Lang "nav_news" }}</h2>
+      <div class="news">
+        <article class="news-card">
+          <div class="thumb">F</div>
+          <div class="body"><span class="tag">{{ t $.Lang "news1_tag" }}</span><strong>{{ t $.Lang "news1" .ServerName }}</strong></div>
+        </article>
+        <article class="news-card">
+          <div class="thumb">F</div>
+          <div class="body"><span class="tag">{{ t $.Lang "news2_tag" }}</span><strong>{{ t $.Lang "news2" }}</strong></div>
+        </article>
+        <article class="news-card">
+          <div class="thumb">F</div>
+          <div class="body"><span class="tag">{{ t $.Lang "news3_tag" }}</span><strong>{{ t $.Lang "news3" }}</strong></div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer>{{ t $.Lang "footer" }}</footer>
+
+  <script>
+    // background slideshow, and the status pill refreshed every 30 s
+    (function () {
+      const T = {{ .JSTexts | json }};
+      // activity table texts ride the T map through the page script
+      const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, k) => values[k]);
+      const slides = [...document.querySelectorAll('.backdrop .bg')];
+      let current = Math.floor(Math.random() * slides.length);
+      slides[current].classList.add('on');
+      setInterval(() => {
+        slides[current].classList.remove('on');
+        current = (current + 1) % slides.length;
+        slides[current].classList.add('on');
+      }, 20000);
+
+      // download button for the visitor's system (the other systems stay listed in the steps)
+      const ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent;
+      const os = /win/i.test(ua) ? 'windows' : /mac|iphone|ipad/i.test(ua) ? 'macos' : /linux|x11/i.test(ua) && !/android/i.test(navigator.userAgent) ? 'linux' : null;
+      const mine = os && document.querySelector(`#downloads a[data-os="${os}"]`);
+      if (mine) {
+        const main = document.getElementById('download-main');
+        const icon = mine.querySelector('img').cloneNode();
+        icon.width = icon.height = 20;
+        main.href = mine.href;
+        main.classList.add('os');
+        main.replaceChildren(icon, fill(T.download_for, { os: mine.textContent.trim() }));
+        main.hidden = false;
+        mine.classList.add('primary');
+      }
+
+      if (os === 'macos') document.getElementById('mac-note').classList.add('mine');
+      document.getElementById('copy-mac').addEventListener('click', async (ev) => {
+        try {
+          await navigator.clipboard.writeText(document.getElementById('mac-cmd').textContent);
+          ev.target.textContent = T.copied;
+          setTimeout(() => (ev.target.textContent = T.copy), 2000);
+        } catch (e) { /* clipboard blocked: the command stays selectable */ }
+      });
+
+      const pill = document.getElementById('status'), text = document.getElementById('status-text');
+      async function refresh() {
+        try {
+          const s = await (await fetch('/api/status', {cache: 'no-store'})).json();
+          pill.dataset.online = s.online ? 'yes' : 'no';
+          text.textContent = s.online
+            ? T.status_online + (s.players == null ? '' : ' · ' + fill(s.players === 1 ? T.players_one : T.players_many, { n: s.players }))
+            : T.status_offline;
+        } catch (e) { /* keep the last state */ }
+      }
+      if (pill.dataset.online === 'unknown') refresh();
+      setInterval(refresh, 30000);
+
+    })();
+  </script>
+</body>
+</html>

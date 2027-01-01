@@ -1,0 +1,25 @@
+# forever-web: the account sign-up website (Go port of jibay442/forever_docker web/).
+#
+# Build (from repo root, same shape as images/forever/build.sh):
+#   podman build -t ghcr.io/frzifus/forever-web:latest -f images/forever/web/Containerfile images/forever/web
+# or run images/forever/web/build.sh.
+#
+# The Go binary embeds templates/ + static/ — no runtime files besides the
+# optional CA cert (read-only mount) and the optional downloads dir.
+
+FROM docker.io/library/golang:1.26-alpine AS build
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /forever-web .
+
+FROM scratch
+COPY --from=build /forever-web /forever-web
+
+USER 65532:65532
+EXPOSE 8000
+
+ENTRYPOINT ["/forever-web"]

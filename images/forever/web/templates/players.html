@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="{{ .Lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ t .Lang "players_title" .ServerName }}</title>
+  <meta name="description" content="{{ t .Lang "players_meta" .ServerName }}">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css?v={{ .AssetVersion }}">
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true">
+    <div class="bg scene-2"></div>
+    <div class="shade"></div>
+  </div>
+
+  <header class="topbar">
+    <a href="/" class="top-logo"><strong>FOREVER</strong><small>WoW 1.60 private server</small></a>
+    <nav>
+      <a href="/">{{ t .Lang "nav_home" }}</a>
+      <a href="/#play">{{ t .Lang "nav_play" }}</a>
+    </nav>
+    <div class="langs" aria-label="Language">
+      {{- range .Languages }}<a href="?lang={{ index . 0 }}"{{ if eq (index . 0) $.Lang }} class="on" aria-current="true"{{ end }} hreflang="{{ index . 0 }}">{{ index . 1 }}</a>{{ end -}}
+    </div>
+    <a class="status" data-online="{{ if .Status }}{{ if .Status.Online }}yes{{ else }}no{{ end }}{{ else }}unknown{{ end }}" href="/players">
+      <span class="dot"></span><span>{{ t .Lang "activity_online" }}</span>
+    </a>
+  </header>
+
+  <main>
+    <section class="block" id="players">
+      <span class="label">{{ t .Lang "activity_label" }}</span>
+      <h1>{{ t .Lang "players_heading" }}</h1>
+      <p class="muted">{{ t .Lang "activity_hint" }}</p>
+      {{- if not .Activity }}
+        <p class="muted">{{ t .Lang "activity_empty" }}</p>
+      {{- else }}
+      <div class="activity card">
+        <table>
+          <thead>
+            <tr>
+              <th>{{ t .Lang "activity_account" }}</th>
+              <th>{{ t .Lang "activity_online" }}</th>
+              <th>{{ t .Lang "activity_last" }}</th>
+              <th>{{ t .Lang "activity_playtime" }}</th>
+              <th>{{ t .Lang "activity_chars" }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{- range .Activity }}
+            <tr>
+              <td class="acct">{{ .Email }}{{ if .BattleTag }} <small class="muted">{{ .BattleTag }}</small>{{ end }}</td>
+              <td>{{ if .Online }}<span class="pill on">●</span>{{ else }}<span class="pill">·</span>{{ end }}</td>
+              <td>{{ if .LastLogin }}{{ .LastLogin }}{{ else }}<span class="muted">{{ t $.Lang "activity_never" }}</span>{{ end }}</td>
+              <td>{{ if gt .PlaytimeH 0.0 }}{{ t $.Lang "activity_hours" (p1 .PlaytimeH) }}{{ else }}<span class="muted">0</span>{{ end }}</td>
+              <td>{{ .Characters }}</td>
+            </tr>
+            {{- end }}
+          </tbody>
+        </table>
+      </div>
+      {{- end }}
+    </section>
+  </main>
+
+  <footer>{{ t .Lang "footer" }}</footer>
+</body>
+</html>

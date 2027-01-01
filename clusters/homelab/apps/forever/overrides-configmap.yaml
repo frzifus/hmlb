@@ -18,6 +18,37 @@ data:
     Playerbot.CityBots = 40
     Playerbot.ZoneBots = 20
 
+    # --- SOAP: needed by the forever-web sign-up website (account creation
+    # via `bnetaccount create`, exactly like the server console). Bound to
+    # 0.0.0.0 so the web pod can reach it; never exposed outside the cluster.
+    SOAP.Enabled = 1
+    SOAP.IP = "0.0.0.0"
+    SOAP.Port = 7878
+
+    # --- bot LLM chat: bots talk (and act) via arcint llamacpp, cross-namespace ---
+    # 1) bot bridge: the worldserver writes JSONL events to server/BotBridge/
+    #    (shared emptyDir); the bot-bridge sidecar answers them from the model.
+    #    Playerbot.Bridge.Actions.Enable lets a reply carry ONE action (follow,
+    #    attack, cast, trade, quests). Swearing stays off (realm default).
+    Playerbot.Bridge.Enable = 1
+    Playerbot.Bridge.Actions.Enable = 1
+    # 2) built-in chat model: fallback when the bridge program is down (the
+    #    launcher's own pattern). The worldserver speaks Ollama's native
+    #    /api/chat — so it goes straight to arcint llamacpp, not LiteLLM:
+    #    the ChatModel conf has only Host/Port, no API-key field
+    #    (LiteLLM needs the master key). Same model behind either path —
+    #    LiteLLM's arcint route hits the very same llama-server.
+    Playerbot.ChatModel.Enable = 1
+    Playerbot.ChatModel.Host = "arcint.llm.svc.cluster.local"
+    Playerbot.ChatModel.Port = 8080
+    Playerbot.ChatModel.Model = "qwen4-35b-a3b"
+    Playerbot.ChatModel.ContextLength = 4096
+
+    # --- in-game store: makes the CHARACTER-SCREEN BOOST work (the boost
+    # tokens we grant sit in the shop system). Without this the boost icon
+    # never shows on the character list.
+    Classic.Shop.Enabled = 1
+
     # --- rates / gameplay (all Blizzlike by default, uncomment to change) ---
     # Rate.XP.Kill = 2
     # Rate.XP.Quest = 2

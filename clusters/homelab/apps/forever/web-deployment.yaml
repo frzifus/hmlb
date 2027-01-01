@@ -1,0 +1,136 @@
+# forever-web: the account sign-up website (Go port of the jibay442/forever_docker
+# web service). Creates accounts through the worldserver's SOAP interface
+# (`bnetaccount create`, console-equivalent), shows server status and serves the
+# CA cert + launcher downloads.
+# Exposed via the Envoy gateway as HTTPS on forever.klimlive.de (httproute.yaml).
+# SOAP stays cluster-internal: only the webhook's ClusterIP service below.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forever-web
+  namespace: forever
+  labels:
+    app: forever-web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: forever-web
+  template:
+    metadata:
+      labels:
+        app: forever-web
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: ghcr.io/frzifus/forever-web:2027.1.5
+          env:
+            - name: TZ
+              value: UTC
+            - name: LISTEN
+              value: ":8000"
+            - name: DB_HOST
+              value: mysql
+            - name: DB_PORT
+              value: "3306"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_PASSWORD }
+            - name: SOAP_URL
+              value: http://world:7878/
+            - name: SOAP_USER
+              value: FOREVERWEB
+            - name: SOAP_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: SOAP_PASSWORD }
+            # The world ClusterIP service carries the SOAP port (7878) —
+            # cluster-internal only, no gateway route for it.
+            - name: SERVER_NAME
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: REALM_NAME }
+            - name: GAME_VERSION
+              value: "1.60.1.71619"
+            - name: PUBLIC_ADDRESS
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: PUBLIC_ADDRESS }
+            - name: WORLD_HOST
+              value: world
+            - name: WORLD_PORT
+              value: "8085"
+            # CA cert served at /forever_root_ca.crt (players import it);
+            # worldserver service does not carry the certs PVC — a scratch pod
+            # export is documented in ACCOUNTS-CLIENT.md; here we read it from
+            # the certs PVC directly (read-only, ca.pem only is world-readable).
+            - name: CA_CERT
+              value: /certs/ca.pem
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          ports:
+            - containerPort: 8000
+              name: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            # only ca.pem is read (never a key); optional=true so the site also
+            # runs before the one-time secret copy (download link just 404s)
+            - name: ca-cert
+              mountPath: /certs
+              readOnly: true
+      volumes:
+        # CA cert as a Secret: the certs PVC is RWO and mounted read-only by
+        # bnetserver, so the web Deployment takes the world-readable ca.pem
+        # (copied out of the PVC once, see README bring-up note below).
+        - name: ca-cert
+          secret:
+            secretName: forever-web-ca
+            optional: true
+            items:
+              - key: ca.pem
+                path: ca.pem
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forever-web
+  namespace: forever
+  labels:
+    app: forever-web
+spec:
+  type: ClusterIP
+  selector:
+    app: forever-web
+  ports:
+    - port: 80
+      targetPort: 8000
+      protocol: TCP
+      name: http

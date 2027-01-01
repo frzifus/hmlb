@@ -23,7 +23,15 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
+        # fsGroup makes the bot-bridge emptyDir group-writable (g+w) so the
+        # sidecar (same uid 10001) and the worldserver both write BotBridge/*;
+        # OnRootMismatch skips the recursive chown on existing PVC content.
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
       initContainers:
+        # DB bootstrap: imports the ForeverCore SQL dumps (auth, characters, world,
+        # hotfixes) + the playerbot schema/data shipped in the image at /opt/forever/sql/.
+        # Idempotent: leaves a marker file on the data volume, runs no-op on restarts.
         # DB bootstrap: imports the ForeverCore SQL dumps (auth, characters, world,
         # hotfixes) + the playerbot schema/data shipped in the image at /opt/forever/sql/.
         # Idempotent: leaves a marker file on the data volume, runs no-op on restarts.
@@ -101,6 +109,8 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /opt/forever/server/data
+            - name: botbridge
+              mountPath: /opt/forever/server/BotBridge
             - name: overrides
               mountPath: /etc/forever
               readOnly: true
@@ -111,12 +121,66 @@ spec:
             limits:
               cpu: "6"
               memory: 8Gi
+        # bridge sidecar: answers the worldserver's BotBridge events from the
+        # LiteLLM inference gateway (OpenAI-style /v1, master-key auth), route
+        # arcint/qwen4-35b-a3b. Non-root image, script baked in at /bridge
+        # (built from images/forever/bot-bridge/). --workers 1: the arcint
+        # backend serves -np 1 (one parallel slot), more workers would only
+        # queue client-side. Fallback if this container dies:
+        # Playerbot.ChatModel (zz-9-local.conf) — points straight at arcint,
+        # since the ChatModel conf has no API-key field.
+        - name: bot-bridge
+          image: ghcr.io/frzifus/forever-bot-bridge:2027.01.2
+          command: ["python3", "/opt/bot-bridge/bot_bridge_ollama.py", "/bridge"]
+          args:
+            - --url
+            - http://inference.llm.svc.cluster.local:80/v1
+            - --model
+            - arcint/qwen4-35b-a3b
+            - --workers
+            - "1"
+            - --no-swearing
+            - --log
+            - /bridge/program.log
+          env:
+            # the script reads BOT_BRIDGE_API_KEY by default; set --key to override.
+            # Key lives in forever-secrets (same secret the worldserver reads) —
+            # patch it manually once; cluster/litellm-master-key is namespaced
+            # away, cross-namespace secretKeyRef does not exist:
+            #   kubectl -n forever patch secret forever-secrets --patch "
+            #   stringData:
+            #     BOT_BRIDGE_API_KEY: $(kubectl -n llm get secret litellm-master-key \
+            #       -o jsonpath='{.data.LITELLM_MASTER_KEY}' | base64 -d)"
+            - name: BOT_BRIDGE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: forever-secrets
+                  key: BOT_BRIDGE_API_KEY
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: botbridge
+              mountPath: /bridge
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
       volumes:
         # player-tunable overrides: zz-9-local.conf is read LAST by TrinityCore —
         # wins over everything; the entrypoint copies it into worldserver.conf.d
         - name: overrides
           configMap:
             name: forever-overrides
+        # BotBridge folder shared worldserver <-> bot-bridge sidecar (emptyDir:
+        # events, replies, minds are throwaway — reset on pod restart).
+        - name: botbridge
+          emptyDir: {}
   volumeClaimTemplates:
     - metadata:
         name: data

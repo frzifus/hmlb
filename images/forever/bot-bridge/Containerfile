@@ -1,0 +1,19 @@
+# bot-bridge: the ForeverCore bot bridge program (repack/bot-bridge/bot_bridge_ollama.py,
+# vendored into this folder — cluster-forever-src/ is gitignored) as a tiny
+# non-root sidecar image.
+#
+# Build (context = this folder, self-contained — no release payload needed):
+#   podman build -t ghcr.io/frzifus/forever-bot-bridge:latest -f images/forever/bot-bridge/Containerfile images/forever/bot-bridge
+# or run images/forever/bot-bridge/build.sh.
+
+FROM docker.io/library/python:3.13-alpine
+
+# only the bridge program itself; stdlib-only, no pip install. NOTE: NOT
+# /bridge — the pod mounts the shared BotBridge emptyDir there, which would
+# shadow the baked-in file (empty dir hides image content).
+COPY bot_bridge_ollama.py /opt/bot-bridge/bot_bridge_ollama.py
+
+# official python image defaults to root — the pod sets runAsNonRoot, so pin.
+# 10001 matches the forever image's uid (shared BotBridge volume ownership).
+USER 10001:10001
+WORKDIR /bridge
