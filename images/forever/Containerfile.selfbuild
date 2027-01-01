@@ -7,7 +7,7 @@
 # the prebuilt runtime image layout at the end.
 
 # --- build stage ------------------------------------------------------------
-FROM ubuntu:24.04 AS build
+FROM ubuntu:26.04 AS build
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -39,7 +39,7 @@ RUN cmake .. \
 RUN make -j"$(nproc)"
 
 # --- runtime stage (mirrors images/forever/Containerfile) -------------------
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
