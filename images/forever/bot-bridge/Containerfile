@@ -6,7 +6,7 @@
 #   podman build -t ghcr.io/frzifus/forever-bot-bridge:latest -f images/forever/bot-bridge/Containerfile images/forever/bot-bridge
 # or run images/forever/bot-bridge/build.sh.
 
-FROM docker.io/library/python:3.13-alpine
+FROM docker.io/library/python:3.15-alpine
 
 # only the bridge program itself; stdlib-only, no pip install. NOTE: NOT
 # /bridge — the pod mounts the shared BotBridge emptyDir there, which would
