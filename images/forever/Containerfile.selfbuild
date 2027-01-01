@@ -1,0 +1,68 @@
+# NOT WIRED INTO CI — not built in CI. Reference only, build manually:
+#   podman build -t ghcr.io/frzifus/forever:selfbuild -f images/forever/Containerfile.selfbuild .
+# Only build manually if the prebuilt image can't cover a new client build
+# (needs ~14 GB RAM and a long compile for make -j"$(nproc)").
+#
+# Two-stage self-build of Karrz1/ForeverCore (branch forever-bots), mirroring
+# the prebuilt runtime image layout at the end.
+
+# --- build stage ------------------------------------------------------------
+FROM ubuntu:24.04 AS build
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        git \
+        cmake \
+        make \
+        gcc \
+        g++ \
+        clang \
+        libmysqlclient-dev \
+        libssl-dev \
+        libbz2-dev \
+        libreadline-dev \
+        libncurses-dev \
+        libboost-all-dev \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN git clone --branch forever-bots --depth 1 \
+        https://github.com/Karrz1/ForeverCore /src
+
+WORKDIR /src/build
+RUN cmake .. \
+        -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+        -DCMAKE_INSTALL_PREFIX=/opt/forever/server \
+        -DBUILD_PLAYERBOT_V2=1 \
+        -DSERVERS=1 \
+        -DTOOLS=1
+RUN make -j"$(nproc)"
+
+# --- runtime stage (mirrors images/forever/Containerfile) -------------------
+FROM ubuntu:24.04
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        tzdata \
+        mysql-client \
+        openssl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /src/build/bin/ /opt/forever/server/
+COPY --from=build /src/sql/ /opt/forever/sql/
+COPY --from=build /src/repack/ /opt/forever/repack/
+# No bundled pwsh from source tree: install PowerShell if the extract job is
+# needed with this variant (not installed here to keep the default image lean).
+# COPY images/forever/files/ /usr/local/bin/
+COPY images/forever/files/ /usr/local/bin/
+
+ENV LD_LIBRARY_PATH=/opt/forever/server
+
+WORKDIR /opt/forever/server
+USER 10001:10001
+
+EXPOSE 1119 8081 8085
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["worldserver"]

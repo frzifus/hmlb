@@ -1,0 +1,26 @@
+# zz-9-local.conf is read LAST by the server (the repack's official override file) —
+# every key here wins over the release defaults. Edit freely; a kubectl rollout
+# restart of both statefulsets picks up changes.
+# NOTE: TrinityCore conf.d semantics: "Key = value" lines, comments with #.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forever-overrides
+  namespace: forever
+data:
+  zz-9-local.conf: |
+    [worldserver]
+    # --- bot tuning: start small on the homelab, raise as RAM allows ---
+    # small bot preset (see release README: presets small/medium/large)
+    Playerbot.World.MaxBots = 100
+    Playerbot.BotsPerPlayer = 40
+    Playerbot.CityBots = 40
+    Playerbot.ZoneBots = 20
+
+    # --- rates / gameplay (all Blizzlike by default, uncomment to change) ---
+    # Rate.XP.Kill = 2
+    # Rate.XP.Quest = 2
+    # Rate.Rest.InGame = 2
+
+    # --- keep everything else at release defaults ---

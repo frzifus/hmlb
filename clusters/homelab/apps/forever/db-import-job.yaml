@@ -1,0 +1,61 @@
+# One-shot DB import: runs the image's "extract" role (= db-init.sh) to populate
+# auth / characters / world / hotfixes + the playerbot DB from the SQL dumps that
+# ship inside the image. Needed once before first bnetserver start (it waits for
+# the auth DB); worldserver scales up afterwards for its own first-start updates.
+# After a successful run (job Completed, "DB-INIT-COMPLETE" in logs) this job can
+# be deleted from the kustomization again — it is only needed on a fresh volume.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-import
+  namespace: forever
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: db-import
+          image: ghcr.io/frzifus/forever:2026.12.1
+          command: ["/usr/local/bin/entrypoint.sh"]
+          args: ["extract"]
+          # db-init.sh needs LD_LIBRARY_PATH cleared: its mysql client binary is the
+          # distro one, but the entrypoint env carries the payload's bundled lib path
+          env:
+            - name: LD_LIBRARY_PATH
+              value: ""
+            - name: DB_HOST
+              value: mysql
+            - name: DB_PORT
+              value: "3306"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_PASSWORD }
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: MYSQL_ROOT_PASSWORD }
+            - name: REALM_NAME
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: REALM_NAME }
+            - name: REALM_ID
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: REALM_ID }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi

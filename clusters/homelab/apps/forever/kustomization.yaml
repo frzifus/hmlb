@@ -1,0 +1,20 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: forever
+
+# NOT registered in clusters/homelab/apps/kustomization.yaml (user decision:
+# flux must not reconcile this yet). Apply manually: kubectl apply -k .
+resources:
+  - namespace.yaml
+  - secrets.yaml
+  - overrides-configmap.yaml
+  - database.yaml
+  - db-import-job.yaml   # one-shot DB population; delete from this list after first success
+  - certs-job.yaml
+  - world-statefulset.yaml
+  - bnet-statefulset.yaml
+  - client-data-job.yaml
+  - services.yaml
+  - routes.yaml

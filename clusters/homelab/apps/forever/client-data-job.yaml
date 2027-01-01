@@ -1,0 +1,110 @@
+# Game-data job: extracts dbc/maps/vmaps/mmaps from the player-provided WoW Forever client
+# into the worldserver's data volume. The client files must be in PVC `client` first —
+# use images/forever/client-copy.sh (README) to copy them in.
+#
+# RWO constraint: worldserver and this job share the same volume, so scale worldserver to
+# 0 before running the job:
+#   kubectl -n forever scale statefulset worldserver --replicas=0
+#   kubectl -n forever delete job client-data --ignore-not-found ; kubectl apply -f this
+#   kubectl -n forever logs -f job/client-data
+#   kubectl -n forever scale statefulset worldserver --replicas=1
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: client
+  namespace: forever
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: openebs-crucial
+  resources:
+    requests:
+      storage: 60Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: client-data
+  namespace: forever
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: guard
+          image: docker.io/library/alpine:3.25
+          command:
+            - /bin/sh
+            - -c
+            - |
+              test -f /client/.build.info || {
+                echo "ERROR: /client has no .build.info - the PVC is empty."
+                echo "Run images/forever/client-copy.sh first (see README)."
+                exit 1
+              }
+              echo "client present: $(cat /client/.build.info | head -1)"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: client
+              mountPath: /client
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+      containers:
+        - name: extract
+          image: ghcr.io/frzifus/forever:2026.12.5
+          command: ["/usr/local/bin/entrypoint.sh"]
+          args: ["extract-data"]
+          env:
+            - name: CLIENT_PATH
+              value: /client
+            - name: DATA_PATH
+              value: /opt/forever/server/data
+            - name: TOOLS_PATH
+              value: /opt/forever/server
+            # MUST match the client's language (column 10 of .build.info):
+            # wrong locale -> mapextractor fails "No locales detected"
+            - name: EXTRACT_LOCALE
+              value: deDE
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: client
+              mountPath: /client
+            - name: data
+              mountPath: /opt/forever/server/data
+          resources:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              cpu: "8"
+              memory: 12Gi
+      volumes:
+        - name: client
+          persistentVolumeClaim:
+            claimName: client
+        # the SAME volume the worldserver mounts (data-worldserver-0), RWO:
+        # run only while worldserver is scaled to 0 (see header comment)
+        - name: data
+          persistentVolumeClaim:
+            claimName: data-worldserver-0

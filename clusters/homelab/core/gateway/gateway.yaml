@@ -64,4 +64,34 @@ spec:
         mode: Terminate
         certificateRefs:
           - name: services-tls-gateway
+    # NOTE (forever): raw TCP listeners for the forever WoW server — added 2026-12-31,
+    # NOT APPLIED yet (user: no kubectl apply from this work). bnetserver terminates its
+    # own TLS on 1119; 8081 (login REST) and 8085 (game) are plain TCP.
+    - name: forever-bnet
+      protocol: TCP
+      port: 1119
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              gateway.infra.services/allow-routes: "true"
+    - name: forever-rest
+      protocol: TCP
+      port: 8081
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              gateway.infra.services/allow-routes: "true"
+    - name: forever-world
+      protocol: TCP
+      port: 8085
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              gateway.infra.services/allow-routes: "true"
 

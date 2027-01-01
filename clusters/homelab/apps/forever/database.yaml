@@ -1,0 +1,93 @@
+# MySQL 8.0 for auth / characters / world / hotfixes + the separate playerbot DB.
+# Plain-ClusterIP service (DNS name `mysql`) — cluster-internal only.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: forever
+spec:
+  type: ClusterIP
+  selector:
+    app: forever-mysql
+  ports:
+    - port: 3306
+      targetPort: 3306
+      name: mysql
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+  namespace: forever
+spec:
+  serviceName: mysql
+  replicas: 1
+  selector:
+    matchLabels:
+      app: forever-mysql
+  template:
+    metadata:
+      labels:
+        app: forever-mysql
+    spec:
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: MYSQL_ROOT_PASSWORD }
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_PASSWORD }
+          args:
+            - --max-allowed-packet=1G
+            - --skip-log-bin
+            - --character-set-server=utf8mb4
+            - --collation-server=utf8mb4_unicode_ci
+          ports:
+            - containerPort: 3306
+              name: mysql
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 60
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 3Gi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: openebs-crucial
+        resources:
+          requests:
+            storage: 10Gi

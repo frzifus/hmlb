@@ -1,0 +1,128 @@
+# worldserver: game traffic on 8085 (Envoy TCPRoute), bot subsystems come from the
+# release's shipped conf.d defaults (world bots + AH bot on, per zz-1-wow-forever-realm.conf).
+# The data PVC is filled by the client-data Job (dbc/maps/vmaps/mmaps from the game client).
+# SOAP stays off (no website; accounts via server console: kubectl attach ... -> `account create`).
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: worldserver
+  namespace: forever
+spec:
+  serviceName: worldserver
+  replicas: 1
+  selector:
+    matchLabels:
+      app: forever-worldserver
+  template:
+    metadata:
+      labels:
+        app: forever-worldserver
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # DB bootstrap: imports the ForeverCore SQL dumps (auth, characters, world,
+        # hotfixes) + the playerbot schema/data shipped in the image at /opt/forever/sql/.
+        # Idempotent: leaves a marker file on the data volume, runs no-op on restarts.
+        - name: db-init
+          image: ghcr.io/frzifus/forever:2026.12.6
+          command: ["/usr/local/bin/db-init.sh"]
+          env:
+            - name: DB_HOST
+              value: mysql
+            - name: DB_PORT
+              value: "3306"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_PASSWORD }
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: MYSQL_ROOT_PASSWORD }
+            - name: REALM_NAME
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: REALM_NAME }
+            - name: REALM_ID
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: REALM_ID }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+      containers:
+        - name: worldserver
+          image: ghcr.io/frzifus/forever:2026.12.6
+          command: ["/usr/local/bin/entrypoint.sh"]
+          args: ["worldserver"]
+          env:
+            - name: TZ
+              value: "UTC"
+            - name: DB_HOST
+              value: mysql
+            - name: DB_PORT
+              value: "3306"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_PASSWORD }
+            - name: PUBLIC_ADDRESS
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: PUBLIC_ADDRESS }
+            - name: REALM_NAME
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: REALM_NAME }
+            - name: REALM_ID
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: REALM_ID }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 8085
+              name: world
+          volumeMounts:
+            - name: data
+              mountPath: /opt/forever/server/data
+            - name: overrides
+              mountPath: /etc/forever
+              readOnly: true
+          resources:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              cpu: "6"
+              memory: 8Gi
+      volumes:
+        # player-tunable overrides: zz-9-local.conf is read LAST by TrinityCore —
+        # wins over everything; the entrypoint copies it into worldserver.conf.d
+        - name: overrides
+          configMap:
+            name: forever-overrides
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: openebs-crucial
+        resources:
+          requests:
+            storage: 20Gi

@@ -1,0 +1,62 @@
+# ForeverCore (Karrz1 playerbots) runtime image — prebuilt release packaging.
+#
+# Packages the extracted release payload (cluster-forever-src/) plus the glue
+# scripts (images/forever/files/). Nothing is compiled here; the binaries,
+# bundled libraries and the bundled PowerShell (tools/pwsh) ship as-is.
+#
+# Build context must be the repo root:
+#   podman build -t ghcr.io/frzifus/forever:latest -f images/forever/Containerfile .
+# or run images/forever/build.sh.
+
+FROM ubuntu:24.04
+
+# libicu74: only system package the bundled pwsh (tools/pwsh, built for
+# Ubuntu 22.04) needs on top of 24.04 — verified via ldd + runtime check.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        tzdata \
+        mysql-client \
+        openssl \
+        libicu74 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Release payload: server/ (worldserver + bnetserver + extractors + bundled
+# libs + conf.dist), sql/ (base dumps + world.sql + hotfixes.sql +
+# playerbot_shared/), repack/ (PowerShell tooling incl. extract_client_data.ps1),
+# tools/pwsh/ (bundled pwsh, glibc 2.35+ -> runs on ubuntu 24.04 as-is),
+# mysql/ (client docs/libs shipped with the repack).
+COPY cluster-forever-src/ /opt/forever/
+
+# Glue scripts (executable, owned by root, world-readable/executable).
+COPY images/forever/files/ /usr/local/bin/
+
+# The release payload ships without exec bits on most ELF files it contains
+# (worldserver/bnetserver have them, the extractors and pwsh do not).
+# Match the ELF magic with a POSIX octal escape: /bin/sh here is dash, whose
+# printf does NOT support \x escapes (only octal) — with \x7f nothing matched.
+RUN find /opt/forever/server -maxdepth 1 -type f -exec sh -c \
+        'grep -qF "$(printf "\177ELF")" "$1" 2>/dev/null && chmod 0755 "$1"' _ {} \; \
+    && chmod 0755 /opt/forever/tools/pwsh/pwsh /opt/forever/tools/pwsh/createdump \
+    && test -x /opt/forever/server/mapextractor >/dev/null || { \
+        echo "FATAL: extractor exec bits missing" >&2; exit 1; }
+
+# The entrypoint generates bnetserver.conf / worldserver.conf next to the binaries
+# at runtime, and the server reads worldserver.conf.d/ — everything must be
+# writable by uid 10001 (COPY alone leaves the payload root-owned).
+# -R on the payload, dirs+dist files included; the glue scripts stay root-owned.
+RUN chown -R 10001:10001 /opt/forever
+
+# Bundled libs next to the binaries (they carry their own libmysqlclient,
+# boost 1.74, icu 70, ssl 3, readline 8, ...).
+ENV LD_LIBRARY_PATH=/opt/forever/server
+# So the extract-data job can call `pwsh` directly.
+ENV PATH=/opt/forever/tools/pwsh:$PATH
+
+WORKDIR /opt/forever/server
+USER 10001:10001
+
+EXPOSE 1119 8081 8085
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["worldserver"]

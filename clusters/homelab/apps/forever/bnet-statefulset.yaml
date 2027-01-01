@@ -1,0 +1,92 @@
+# bnetserver: Battle.net login (TLS 1119) + login REST API (8081).
+# LOGIN_HOSTNAME (trinity.actual.battle.net) must resolve inside the pod: hostAliases point it
+# at the cluster-internal bnet service so bnetserver can verify its own certificate chain.
+# REPLACE the hostAliases IP with `kubectl -n forever get svc bnet -o jsonpath='{.spec.clusterIP}'`
+# after the first apply — bnetserver refuses to start when it cannot resolve the name.
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: bnetserver
+  namespace: forever
+spec:
+  serviceName: bnetserver
+  replicas: 1
+  selector:
+    matchLabels:
+      app: forever-bnetserver
+  template:
+    metadata:
+      labels:
+        app: forever-bnetserver
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      hostAliases:
+        # bnetserver must resolve the name its TLS cert is pinned to; 127.0.0.1 maps it to the
+        # pod itself (it listens on 0.0.0.0:1119, so loopback reaches it). Stable — no ClusterIP,
+        # no post-apply REPLACE step. Clients resolve the same name to the gateway at home.
+        - ip: "127.0.0.1"
+          hostnames:
+            - trinity.actual.battle.net
+      containers:
+        - name: bnetserver
+          image: ghcr.io/frzifus/forever:2026.12.8
+          command: ["/usr/local/bin/entrypoint.sh"]
+          args: ["bnetserver"]
+          env:
+            - name: TZ
+              value: "UTC"
+            - name: DB_HOST
+              value: mysql
+            - name: DB_PORT
+              value: "3306"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: DB_PASSWORD }
+            - name: PUBLIC_ADDRESS
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: PUBLIC_ADDRESS }
+            - name: REALM_NAME
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: REALM_NAME }
+            - name: REALM_ID
+              valueFrom:
+                secretKeyRef: { name: forever-secrets, key: REALM_ID }
+            - name: LOGIN_HOSTNAME
+              value: trinity.actual.battle.net
+            # REST login URL host — must match the TLS cert name (schannel
+            # clients otherwise fail the form fetch with 14003 HTTP_FAILED).
+            - name: REST_ADDRESS
+              value: trinity.actual.battle.net
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsGroup: 10001   # the cert key on the certs PVC is group-readable (640 uid 65532 gid 10001)
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 1119
+              name: bnet-tls
+            - containerPort: 8081
+              name: bnet-rest
+          volumeMounts:
+            - name: certs
+              mountPath: /opt/forever/server/certs
+              readOnly: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: certs
+          persistentVolumeClaim:
+            claimName: certs
+            readOnly: true

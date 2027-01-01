@@ -1,0 +1,52 @@
+# Envoy Gateway exposure. Raw TCP passthrough — Battle.net login, login REST and the game
+# protocol are not HTTP. The gateway (namespace infra, name "services") needs three new raw-TCP
+# listeners with matching sectionNames; that gateway change is committed in
+# clusters/homelab/core/gateway/gateway.yaml but NOT APPLIED by this repo's automation
+# (user decision: nothing gets kubectl-applied from this work).
+# battlenet.klimlive.de already resolves to the GPU2 node IP (gateway is hostNetwork there),
+# so no extra DNS work; envoy forwards cross-node to these pods.
+---
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: TCPRoute
+metadata:
+  name: forever-bnet-tls
+  namespace: forever
+spec:
+  parentRefs:
+    - name: services
+      namespace: infra
+      sectionName: forever-bnet
+  rules:
+    - backendRefs:
+        - name: bnet
+          port: 1119
+---
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: TCPRoute
+metadata:
+  name: forever-bnet-rest
+  namespace: forever
+spec:
+  parentRefs:
+    - name: services
+      namespace: infra
+      sectionName: forever-rest
+  rules:
+    - backendRefs:
+        - name: bnet
+          port: 8081
+---
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: TCPRoute
+metadata:
+  name: forever-world
+  namespace: forever
+spec:
+  parentRefs:
+    - name: services
+      namespace: infra
+      sectionName: forever-world
+  rules:
+    - backendRefs:
+        - name: world
+          port: 8085

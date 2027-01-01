@@ -1,0 +1,121 @@
+# One-shot job: generates the local CA + server certificate for trinity.actual.battle.net
+# (same shape as the repack's make-certs.ps1: name-constrained CA permitted for *.actual.battle.net,
+# leaf with SAN trinity.actual.battle.net, serverAuth). Players import the CA cert into their
+# system trust store; bnetserver presents the leaf on 1119.
+# NOT applied by anything in this repo besides kustomization (manual kubectl apply -k forever).
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: certs
+  namespace: forever
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: openebs-crucial
+  resources:
+    requests:
+      storage: 128Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gencerts
+  namespace: forever
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gencerts
+          # the forever image already ships openssl (and runs as uid 10001);
+          # an alpine+apk approach cannot work here: apk needs root AND a writable rootfs
+          image: ghcr.io/frzifus/forever:latest
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              cd /certs
+              # skip when a chain already exists (idempotent re-runs)
+              if [ -f chain.pem ]; then echo "certs already present"; exit 0; fi
+              CA_TAG="klimlive $(date +%Y-%m-%d)"
+              cat > ca.cnf <<EOF
+              [req]
+              distinguished_name=dn
+              x509_extensions=ca
+              prompt=no
+              [dn]
+              CN=WoW Forever Local CA $CA_TAG
+              [ca]
+              basicConstraints=critical,CA:TRUE
+              keyUsage=critical,keyCertSign,cRLSign
+              subjectKeyIdentifier=hash
+              nameConstraints=critical,permitted;DNS:actual.battle.net
+              EOF
+              cat > server.cnf <<EOF
+              [req]
+              distinguished_name=dn
+              prompt=no
+              [dn]
+              CN=trinity.actual.battle.net
+              EOF
+              cat > leaf.ext <<EOF
+              subjectAltName=DNS:trinity.actual.battle.net
+              extendedKeyUsage=serverAuth
+              authorityKeyIdentifier=keyid:always
+              basicConstraints=critical,CA:FALSE
+              keyUsage=critical,digitalSignature,keyEncipherment
+              subjectKeyIdentifier=hash
+              EOF
+              openssl req -x509 -newkey rsa:3072 -nodes -keyout ca.key -out ca.pem -days 825 -config ca.cnf
+              openssl req -new -newkey rsa:2048 -nodes -keyout server.key -out server.csr -config server.cnf
+              openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out server.pem -days 395 -extfile leaf.ext
+              # -verify_hostname is an option of `verify`, not of `x509` (same call as the repack's make-certs.ps1)
+              openssl verify -CAfile ca.pem -verify_hostname trinity.actual.battle.net server.pem
+              cat server.pem ca.pem > chain.pem
+              echo "forever.cert.pem = chain.pem; forever.key.pem = server.key"
+              cp chain.pem forever.cert.pem
+              cp server.key forever.key.pem
+              # bnetserver runs as uid 10001: keys must be readable by it
+              # (fsGroup on the consumer pod plus 0440/0660 below)
+              chmod 0644 ca.pem chain.pem forever.cert.pem server.pem
+              chmod 0640 forever.key.pem server.key
+              chown 65532:10001 forever.key.pem server.key
+              ls -la /certs
+          env:
+            # openssl writes its random-seed file (~/.rnd) into $HOME — rootfs is RO, so
+            # point it at the writable PVC
+            - name: HOME
+              value: /certs
+            # ubuntu's own openssl 3.0.13 works fine; the payload's bundled libcrypto.so.3
+            # (OpenSSL 3.4, via LD_LIBRARY_PATH) does not satisfy the distro binary in the
+            # certs-job context — use the system lib in THIS container
+            - name: LD_LIBRARY_PATH
+              value: ""
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: certs
+              mountPath: /certs
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+      volumes:
+        - name: certs
+          persistentVolumeClaim:
+            claimName: certs

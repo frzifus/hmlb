@@ -1,0 +1,35 @@
+# ClusterIP services the Envoy Gateway routes point at (raw TCP passthrough; NO MetalLB).
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bnet
+  namespace: forever
+spec:
+  type: ClusterIP
+  selector:
+    app: forever-bnetserver
+  ports:
+    - port: 1119
+      targetPort: 1119
+      protocol: TCP
+      name: bnet-tls
+    - port: 8081
+      targetPort: 8081
+      protocol: TCP
+      name: bnet-rest
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: world
+  namespace: forever
+spec:
+  type: ClusterIP
+  selector:
+    app: forever-worldserver
+  ports:
+    - port: 8085
+      targetPort: 8085
+      protocol: TCP
+      name: world
