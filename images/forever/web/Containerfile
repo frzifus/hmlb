@@ -7,7 +7,7 @@
 # The Go binary embeds templates/ + static/ — no runtime files besides the
 # optional CA cert (read-only mount) and the optional downloads dir.
 
-FROM docker.io/library/golang:1.26-alpine AS build
+FROM docker.io/library/golang:1.27-alpine AS build
 WORKDIR /src
 
 COPY go.mod go.sum ./
