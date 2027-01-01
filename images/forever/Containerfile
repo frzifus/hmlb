@@ -8,7 +8,7 @@
 #   podman build -t ghcr.io/frzifus/forever:latest -f images/forever/Containerfile .
 # or run images/forever/build.sh.
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 # libicu74: only system package the bundled pwsh (tools/pwsh, built for
 # Ubuntu 22.04) needs on top of 24.04 — verified via ldd + runtime check.
