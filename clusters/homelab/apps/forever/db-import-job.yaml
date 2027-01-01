@@ -21,7 +21,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: db-import
-          image: ghcr.io/frzifus/forever:2026.12.1
+          image: ghcr.io/frzifus/forever:2026.12.8
           command: ["/usr/local/bin/entrypoint.sh"]
           args: ["extract"]
           # db-init.sh needs LD_LIBRARY_PATH cleared: its mysql client binary is the
