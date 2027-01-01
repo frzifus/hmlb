@@ -133,7 +133,7 @@ spec:
         - -c
         - '250000' # 250K ctx (was 500K); KV+weights may still overcommit VRAM — GTT spill covers it
         - --cache-ram
-        - '12288' # carried over from the 500K config; retune once 250K is benchmarked
+        - '20480' # carried over from the 500K config; retune once 250K is benchmarked
         - --fit
         - 'off'
         - --jinja
