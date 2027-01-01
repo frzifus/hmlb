@@ -18,6 +18,27 @@ spec:
     requests:
       storage: 50Gi
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: models-ssd-0
+  namespace: llm
+  labels:
+    app: arcint
+  annotations:
+    note: SSD-backed seed target for the llamacpp weights. provisioned via
+      openebs-hostpath (openebs.io/local, BasePath /var/openebs/local), which
+      lands on the node's EPHEMERAL volume — gpu1's 500 GB NVMe SSD — instead
+      of mayastor NVMe. the seed-copy entrypoint copies weights here once
+      from the mayastor PVC, then serves directly from this volume.
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: openebs-hostpath-varlocal
+  resources:
+    requests:
+      storage: 50Gi
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -28,6 +49,11 @@ metadata:
 spec:
   replicas: 1
   serviceName: arcint
+  # k8s default is Delete: a STS delete/scale-down would take the PVCs (and
+  # thus the seeded SSD weights) with it. Retain mirrors the live config.
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
   selector:
     matchLabels:
       app: arcint
@@ -50,45 +76,65 @@ spec:
         operator: Equal
         value: genai
         effect: NoSchedule
-      - key: gpu.intel.com/i915
+      # xe KMD on gpu1 advertises gpu.intel.com/xe; the genai taint plus
+      # this covers the nvidia/xe plugin taints used by gpu nodes.
+      - key: gpu.intel.com/xe
         operator: Exists
         effect: NoSchedule
       containers:
       - name: llamacpp
-        # image: ghcr.io/ggml-org/llama.cpp@sha256:c1320455dbab567b3d9178dd972e144190e123d1389ac2d818e83bd85d5ebe72 # 17tok/s decode. --n-cpu-moe=20, while --moe-cache-fit does not exist.
-        image: ghcr.io/ggml-org/llama.cpp@sha256:74eb1ac6c5f76e8b4cc472043a880ab789da1af3b7dcf75c7458523ad8629003 # server-vulkan b13681 (amd64), 2026-12-24... 10tok/s decode
+        # server-vulkan b13849 (2026-12-31); amd64 manifest digest of the
+        # multi-arch index. NOTE: post-dates the fused-MoE regression (#35715) —
+        # A/B GGML_VK_DISABLE_FUSION on/off when benchmarking.
+        image: ghcr.io/ggml-org/llama.cpp@sha256:8fd5c22632ebc63660ef2b5b32465b3e370b6e5aa60706196a9e52e1444d69fe
         resources:
           requests:
             cpu: 8000m
-            memory: 29Gi
-            gpu.intel.com/i915: 1
+            memory: 36Gi
+            gpu.intel.com/xe: 2
           limits:
             cpu: 8000m
-            memory: 29Gi
-            gpu.intel.com/i915: 1
+            memory: 36Gi
+            gpu.intel.com/xe: 2
+        # weights: unsloth/Qwen4-35B-A3B-GGUF downloaded 2026-12-30 with the
+        # in-pod hf CLI into /data/Qwen4-35B-A3B-GGUF/ on the SSD PVC —
+        # UD-Q4_K_XL (2 shards, 25.1+11.5 GB) + engram IQ4_NL (11.5 GB,
+        # per-layer token embeddings, served as a --ple shard; keep the
+        # .gguf_file name verbatim). NOTE: this image runs llama-server as
+        # its entrypoint -> do NOT use command/sh -c (the binary is not on
+        # PATH inside a shell).
         args:
         - -m
-        - /models/UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf
+        - /data/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+        - --ple
+        - /data/Qwen4-35B-A3B-GGUF/engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file
+        - --device
+        - Vulkan0,Vulkan1
         - -ngl
         - '99'
-        - --n-cpu-moe
-        - '30' # 14, 18, 20, 30 worked well
-        - --moe-cache-fit
-        - -ot
-        - per_layer_token_embd=CPU
-        - --load-mode
-        - none
-        - -c
-        - '204800'
+        - -sm
+        - layer
         - -fa
-        - auto
+        - 'on'
+        - -b
+        - '2048'
+        - -ub
+        - '512' # 1024 OOM'd transiently on ~170k prompts (57x vk allocateMemory ErrorOutOfDeviceMemory, 344 MiB allocs) — prefill workspace peaks; 512 = known-good, prefill t/s identical anyway
         - -ctk
         - q8_0
         - -ctv
         - q8_0
-        - --cache-ram
-        - '4096' # 0 worked
+        - --load-mode
+        - mmap
         - --lazy-mode
+        - 'on'
+        - -ot
+        - per_layer_token_embd=CPU
+        - -c
+        - '250000' # 250K ctx (was 500K); KV+weights may still overcommit VRAM — GTT spill covers it
+        - --cache-ram
+        - '12288' # carried over from the 500K config; retune once 250K is benchmarked
+        - --fit
         - 'off'
         - --jinja
         - --temp
@@ -105,12 +151,21 @@ spec:
         - '8'
         - -np
         - '1'
-        - --fit
-        - 'off'
-#        - --spec-type
-#        - draft-mtp
-#        - --spec-draft-n-max
-#        - "1"
+        - --spec-type
+        - draft-mtp
+        - --spec-draft-n-max
+        - '3' # acceptance 0.82-0.91 on b13849 = headroom (report §3); roll back to 2 if acceptance drops below ~0.5
+        # Vision (optional, OFF): Qwen4 (arch qwen4exp) takes images via a
+        # separate mmproj encoder — no separate VL model needed. File already
+        # downloaded 2027-01-01 from unsloth/Qwen4-35B-A3B-GGUF:
+        #   mmproj-BF16.gguf, 902,822,144 B, arch=clip, projector=qwen3vl_merger
+        #   (supported on b13849; F16/F32 variants also exist on HF).
+        # The encoder loads at startup but only RUNS when a request contains an
+        # image; text-only traffic is unaffected. Costs: +~0.9 GB VRAM (86% ->
+        # ~89% of 32 GiB) and image tokens eat context (a high-res image ~1-2k
+        # tokens) — given the ub-1024 OOM history, watch VRAM on big prompts.
+        # - --mmproj
+        # - /data/Qwen4-35B-A3B-GGUF/mmproj-BF16.gguf
         ports:
         - containerPort: 8080
           name: http
@@ -134,18 +189,27 @@ spec:
           periodSeconds: 60
           failureThreshold: 10
         volumeMounts:
-        - mountPath: /models
-          name: models
+        # models: mayastor network PVC (models-arcint-0) — kept as cold standby
+        # for re-seeding; mount only when needed, else keep as comment so the
+        # pod doesn't attach it on every boot.
+        # - mountPath: /models
+        #   name: models
+        - mountPath: /data
+          name: data
         env:
         - name: LLAMA_ARG_HOST
           value: 0.0.0.0
         - name: LLAMA_ARG_PORT
           value: '8080'
         # workaround for GH issue #35715 (PR #33745 fused MoE kernels: ~14x slower
-        # MOE_GATE_UP on Intel via register spilling); user-confirmed image-only
-        # decode drop 17->10 t/s between b12359 and b13681
-        - name: GGML_VK_DISABLE_FUSION
-          value: '1'
+        # MOE_GATE_UP on Intel via register spilling); was needed on b12359..b13681.
+        # b13849 post-dates the regression — testing without the workaround;
+        # uncomment to restore it (A/B against b13849 baseline 40 tok/s decode).
+        # - name: GGML_VK_DISABLE_FUSION
+        #   value: '1'
+        # live-pod artifact of the image entrypoint's apt debugging; no value
+        # set (empty = off). mirrored verbatim from statefulset-best.yaml.
+        - name: DEBCONF_DEBUG
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -155,9 +219,19 @@ spec:
           seccompProfile:
             type: RuntimeDefault
       volumes:
-      - name: models
+      # models: mayastor network PVC — keep as comment for normal operation
+      # (weights are served from the SSD copy; attaching the network volume
+      # every boot costs an nvmf attach + delays start).
+      # - name: models
+      #   persistentVolumeClaim:
+      #     claimName: models-arcint-0
+      # seed target on gpu1's SSD (openebs local-hostpath PV, provisioned on
+      # the node the pod schedules to; /var/local/openebs sits under /var/local
+      # = the only host path the Talos kubelet mounts; /var itself is the
+      # EPHEMERAL volume on the 500 GB NVMe SSD).
+      - name: data
         persistentVolumeClaim:
-          claimName: models-arcint-0
+          claimName: models-ssd-0
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
