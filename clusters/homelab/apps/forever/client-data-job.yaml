@@ -69,7 +69,7 @@ spec:
               memory: 64Mi
       containers:
         - name: extract
-          image: ghcr.io/frzifus/forever:2026.12.5
+          image: ghcr.io/frzifus/forever:2026.12.8
           command: ["/usr/local/bin/entrypoint.sh"]
           args: ["extract-data"]
           env:

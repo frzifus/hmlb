@@ -28,7 +28,7 @@ spec:
         # hotfixes) + the playerbot schema/data shipped in the image at /opt/forever/sql/.
         # Idempotent: leaves a marker file on the data volume, runs no-op on restarts.
         - name: db-init
-          image: ghcr.io/frzifus/forever:2026.12.6
+          image: ghcr.io/frzifus/forever:2026.12.8
           command: ["/usr/local/bin/db-init.sh"]
           env:
             - name: DB_HOST
@@ -66,7 +66,7 @@ spec:
               memory: 2Gi
       containers:
         - name: worldserver
-          image: ghcr.io/frzifus/forever:2026.12.6
+          image: ghcr.io/frzifus/forever:2026.12.8
           command: ["/usr/local/bin/entrypoint.sh"]
           args: ["worldserver"]
           env:
