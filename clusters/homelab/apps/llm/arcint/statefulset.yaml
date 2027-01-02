@@ -90,11 +90,11 @@ spec:
         resources:
           requests:
             cpu: 8000m
-            memory: 36Gi
+            memory: 40Gi
             gpu.intel.com/xe: 2
           limits:
             cpu: 8000m
-            memory: 36Gi
+            memory: 40Gi
             gpu.intel.com/xe: 2
         # weights: unsloth/Qwen4-35B-A3B-GGUF downloaded 2026-12-30 with the
         # in-pod hf CLI into /data/Qwen4-35B-A3B-GGUF/ on the SSD PVC —
@@ -133,7 +133,9 @@ spec:
         - -c
         - '250000' # 250K ctx (was 500K); KV+weights may still overcommit VRAM — GTT spill covers it
         - --cache-ram
-        - '20480' # carried over from the 500K config; retune once 250K is benchmarked
+        - '24576' # raised from 20480: prompt snapshots live in free system RAM (pod at ~17.5Gi used of the old 36Gi limit); fewer re-prefills of evicted state. ncmoe-4/moe-cache experiment 2027-01-02 REVERTED: prefill collapsed (~16s for ~1.7-2k tok vs baseline 800-1000 tok/s); Vulkan backend + CPU-expert path is not viable on the A770s
+        - --cache-reuse
+        - '256' # KV-shift on prompt-head drift (Claude Code's live gitStatus block changes near the front each turn): recompute only the shifted delta instead of invalidating the whole conversation history. Chars: 256 ≈ a small token chunk; co-exists with cache-ram (PR #16391 snapshots)
         - --fit
         - 'off'
         - --jinja
